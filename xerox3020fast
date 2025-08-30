@@ -1,0 +1,56 @@
+#!/bin/bash
+# Backend fake para Xerox Phaser 3020 - pipeline otimizado
+# CUPS chama com: xerox3020fast job-id user title copies options [file]
+
+JOBID="$1"
+USER="$2"
+TITLE="$3"
+COPIES="$4"
+OPTIONS="$5"
+FILE="$6"
+
+PPD="/home/david/Xerox_Phaser_3020.ppd"
+export PPD
+TMPRAS=$(mktemp /tmp/x3020XXXX.ras)
+TMPSPL=$(mktemp /tmp/x3020XXXX.spl)
+
+echo "Backend chamado com args: $@" >> /tmp/cups-backend.log
+date >> /tmp/cups-backend.log
+echo "$FILE" >> /tmp/cups-backend.log
+
+# Se não recebeu argumentos, listar backend para o CUPS
+if [ $# -eq 0 ]; then
+    echo "direct xerox3020fast:/dummy \"Xerox Phaser 3020 Fast Backend (via CUPS queue)\""
+    exit 0
+fi
+
+FILE_TMP=$(mktemp /tmp/x3020XXXX.pdf)
+# Se CUPS fornecer stdin em vez de arquivo ou arquivo na spool, copiar para temporário
+if [ -z "$FILE" ] || [ "$FILE" = "-" ]; then
+    cat > "$FILE_TMP"
+else
+    cp "$FILE" "$FILE_TMP"
+fi
+# Exemplo de detecção simples pelo nome ou tamanho
+if [[ "$TITLE" == *"Banner"* ]] || [[ $(stat -c%s "$FILE") -lt 1024 ]]; then
+    /usr/libexec/cups/filter/bannertopdf 1 david '' 1 '' <"$FILE" >"$FILE_TMP"
+fi
+
+# 1. Ajustar PDF (orientação, páginas, etc.)
+/usr/libexec/cups/filter/pdftopdf 1 david '' 1 '' <"$FILE_TMP" >"$FILE_TMP.tmp" #&& mv "$FILE_TMP.tmp" "$FILE_TMP"
+echo "pdftopdf" >> /tmp/cups-backend.log
+
+# 2. Converter para raster
+/usr/libexec/cups/filter/pdftoraster 1 david '' 1 '' <"$FILE_TMP.tmp" >"$TMPRAS"
+echo "pdftoraster" >> /tmp/cups-backend.log
+
+# 3. Converter raster para SPL
+/usr/libexec/cups/filter/rastertospl 1 david '' 1 '' <"$TMPRAS" >"$TMPSPL"
+
+# 4. Enviar para a porta real da impressora
+#/usr/bin/lpr -P phaser_rasp "$TMPSPL"
+lpr -P phaser_rasp "$TMPSPL" 
+
+rm -f "$TMPRAS" "$TMPSPL"
+exit 0
+
